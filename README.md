@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="icon.svg" alt="ai-deslop icon" width="128">
+</p>
+
 # ai-deslop
 
 Opinionated Oxlint rules that reject low-evidence, low-signal, AI-slop code patterns.

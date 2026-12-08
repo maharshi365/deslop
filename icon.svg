@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <title>ai-deslop broom icon</title>
+  <g stroke="#35291F" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
+    <g transform="rotate(36 128 128)">
+      <rect x="118" y="20" width="20" height="126" rx="10" fill="#B77A48"/>
+      <path d="M125 34v91" stroke="#E9B880" stroke-width="4"/>
+      <path d="M106 139C103 162 84 184 76 213Q128 235 180 213C172 184 153 162 150 139Z" fill="#F3BE4F"/>
+      <path d="M137 145C141 171 153 194 164 219L180 213C172 184 153 162 150 139Z" fill="#DF9B32" stroke="none"/>
+      <path d="M115 164c-4 20-11 37-17 53M128 166v58M141 164c4 20 11 37 17 53" stroke="#AA7027" stroke-width="5"/>
+      <rect x="104" y="135" width="48" height="24" rx="7" fill="#53B9A0"/>
+      <path d="M113 143h30" stroke="#B5EBDA" stroke-width="4"/>
+    </g>
+    <path d="M62 49v22M51 60h22" stroke="#53B9A0" stroke-width="6"/>
+    <path d="M196 146v16M188 154h16" stroke="#53B9A0" stroke-width="5"/>
+  </g>
+</svg>
