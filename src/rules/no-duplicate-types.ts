@@ -57,6 +57,11 @@ export const noDuplicateTypesRule = defineRule({
 			const fingerprint = canonicalDeclaration(node);
 			if (fingerprint !== null) report(node, node.id.name, fingerprint, "type");
 		};
+		const inspectStringEnum = (node: ReportNode, values: string[], kind: DuplicateKind) => {
+			const members = [...new Set(values.map((value) => JSON.stringify(value)))].sort();
+			if (members.length < 2) return;
+			report(node, members.join(" | "), `union(${members.map((value) => `literal(${value})`).join(",")})`, kind);
+		};
 		const inspectSchema = (node: ESTree.VariableDeclarator) => {
 			// Every schema form is a call, and needs a library binding imported earlier in the file.
 			if (node.id.type !== "Identifier" || node.init?.type !== "CallExpression") return;
@@ -110,6 +115,27 @@ export const noDuplicateTypesRule = defineRule({
 			ImportDeclaration: trackImport,
 			TSTypeAliasDeclaration(node) { inspectType(node); if (options.drizzle !== undefined) drizzleAliases.push(node); },
 			TSInterfaceDeclaration: inspectType,
+			TSUnionType(node) {
+				const values: string[] = [];
+				for (const type of node.types) {
+					if (type.type !== "TSLiteralType" || type.literal.type !== "Literal" || typeof type.literal.value !== "string") return;
+					values.push(type.literal.value);
+				}
+				inspectStringEnum(node, values, "type");
+			},
+			CallExpression(node) {
+				if (!enabled("zod") || zodNamespaces.size === 0) return;
+				const call = memberCall(node);
+				if (call?.name !== "enum" || call.object.type !== "Identifier" || !zodNamespaces.has(call.object.name) || call.arguments_.length !== 1) return;
+				const argument = call.arguments_[0];
+				if (argument.type !== "ArrayExpression") return;
+				const values: string[] = [];
+				for (const element of argument.elements) {
+					if (element?.type !== "Literal" || typeof element.value !== "string") return;
+					values.push(element.value);
+				}
+				inspectStringEnum(node, values, "schema");
+			},
 			VariableDeclarator(node) {
 				inspectSchema(node);
 				if (node.id.type === "Identifier" && node.init?.type === "CallExpression" && node.init.callee.type === "Identifier" && drizzleSchemaFactories.has(node.init.callee.name)) drizzleSchemaObjects.add(node.id.name);

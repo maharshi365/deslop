@@ -1,7 +1,7 @@
 import type { ESTree } from "@oxlint/plugins";
 
 export type TypeDeclaration = ESTree.TSTypeAliasDeclaration | ESTree.TSInterfaceDeclaration;
-export type ReportNode = TypeDeclaration | ESTree.VariableDeclarator;
+export type ReportNode = TypeDeclaration | ESTree.VariableDeclarator | ESTree.TSUnionType | ESTree.CallExpression;
 
 export function propertyKey(node: unknown): string | null {
 	const value = node as { type?: unknown; name?: unknown; value?: unknown };

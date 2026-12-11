@@ -25,6 +25,14 @@ function typeAlias(name: string): ESTree.TSTypeAliasDeclaration {
 	} as unknown as ESTree.TSTypeAliasDeclaration;
 }
 
+function stringUnion(start: number): ESTree.TSUnionType {
+	return {
+		type: "TSUnionType",
+		start,
+		types: ["native", "runtime"].map((value) => ({ type: "TSLiteralType", literal: { type: "Literal", value } })),
+	} as unknown as ESTree.TSUnionType;
+}
+
 describe("no-duplicate-types LSP lifecycle", () => {
 	it("does not compare a file's current declarations with its previous lint run", () => {
 		const reports: unknown[] = [];
@@ -39,6 +47,42 @@ describe("no-duplicate-types LSP lifecycle", () => {
 
 		expect(reports).toEqual([]);
 	});
+	it("reports matching string unions across files", () => {
+		const reports: unknown[] = [];
+		const context = { filename: "/repo/source.ts", options: [], report: (report: unknown) => reports.push(report) };
+		if (!("createOnce" in noDuplicateTypesRule)) throw new Error("Expected a createOnce rule");
+		const visitor = noDuplicateTypesRule.createOnce(context as unknown as Context);
+		const duplicate = stringUnion(10);
+
+		visitor.Program?.({} as ESTree.Program);
+		visitor.TSUnionType?.(stringUnion(0));
+		context.filename = "/repo/timers.ts";
+		visitor.Program?.({} as ESTree.Program);
+		visitor.TSUnionType?.(duplicate);
+
+		expect(reports).toEqual([{
+			node: duplicate,
+			messageId: "duplicate",
+			data: {
+				message: "This type is structurally identical to an existing declaration.",
+				firstName: '"native" | "runtime"',
+				firstFile: "/repo/source.ts",
+			},
+		}]);
+	});
+	it("discards string unions from a file's previous lint run", () => {
+		const reports: unknown[] = [];
+		const context = { filename: "/repo/source.ts", options: [], report: (report: unknown) => reports.push(report) } as unknown as Context;
+		if (!("createOnce" in noDuplicateTypesRule)) throw new Error("Expected a createOnce rule");
+		const visitor = noDuplicateTypesRule.createOnce(context);
+
+		visitor.Program?.({} as ESTree.Program);
+		visitor.TSUnionType?.(stringUnion(0));
+		visitor.Program?.({} as ESTree.Program);
+		visitor.TSUnionType?.(stringUnion(10));
+
+		expect(reports).toEqual([]);
+	});
 });
 
 ruleTester.run("no-duplicate-types", noDuplicateTypesRule, {
@@ -47,6 +91,58 @@ ruleTester.run("no-duplicate-types", noDuplicateTypesRule, {
 		"type User = { id: string; email: number }",
 		"type First<T> = { value: T; tag: string }; type Second<U> = { value: U; tag: number };",
 		"type Unsupported = { callback(): void }; type AlsoUnsupported = { callback(): void };",
+		{
+			name: "allows different string literal sets",
+			code: `let first: "native" | "runtime"; let second: "native" | "custom";`,
+		},
+		{
+			name: "ignores mixed, numeric, boolean, and reference unions",
+			code: `
+				type MixedA = "native" | 1; type MixedB = "native" | 1;
+				type NumericA = 1 | 2; type NumericB = 2 | 1;
+				type BooleanA = true | false; type BooleanB = false | true;
+				type ReferenceA = Native | Runtime; type ReferenceB = Runtime | Native;
+				type BroadA = "native" | string; type BroadB = string | "native";
+				type NullableA = "native" | null; type NullableB = null | "native";
+			`,
+		},
+		{
+			name: "ignores unions with only one distinct string value",
+			code: `type First = "native" | "native"; type Second = "native" | "native";`,
+		},
+		{
+			name: "allows reuse of a named string union",
+			code: `type Source = "native" | "runtime"; let first: Source; function use(source: Source): Source { return source; }`,
+		},
+		{
+			name: "does not enable Zod enum detection by default",
+			code: `import { z } from "zod"; type Source = "native" | "runtime"; const source = z.enum(["native", "runtime"]);`,
+		},
+		{
+			name: "respects schema isolation for Zod enums",
+			code: `import { z } from "zod"; type Source = "native" | "runtime"; const source = z.enum(["native", "runtime"]);`,
+			options: [{ schemas: { libraries: ["zod"], matchTypes: false } }],
+		},
+		{
+			name: "ignores unsupported Zod enum arguments and unrelated factories",
+			code: `
+				import { z } from "zod";
+				type Source = "native" | "runtime";
+				const values = ["native", "runtime"];
+				z.enum(values);
+				z.enum(["native", ...values]);
+				z.enum(["native", , "runtime"]);
+				z.enum(["native", 1]);
+				z.enum(["native", "native"]);
+				z.enum({ Native: "native", Runtime: "runtime" });
+				other.enum(["native", "runtime"]);
+			`,
+			options: [{ schemas: { libraries: ["zod"] } }],
+		},
+		{
+			name: "does not confuse delimited string values with extra union members",
+			code: `type First = "a,b" | "c"; type Second = "a" | "b,c";`,
+		},
 		{
 			name: "ignores top-level intersection aliases",
 			code: `
@@ -169,7 +265,86 @@ ruleTester.run("no-duplicate-types", noDuplicateTypesRule, {
 		{
 			name: "normalizes nested properties and union member order",
 			code: "type One = { state: 'open' | 'closed'; nested: { id: number; active?: boolean } }; type Two = { nested: { active?: boolean; id: number }; state: 'closed' | 'open' };",
-			errors: [{ messageId: "duplicate" }],
+			errors: [{ messageId: "duplicate" }, { messageId: "duplicate" }],
+		},
+		{
+			name: "compares string unions in inline variable object arrays with callback fields",
+			code: `
+				type Source = "native" | "runtime";
+				const timers: {
+					at: number;
+					callback: () => void;
+					cleared: boolean;
+					source: "native" | "runtime";
+				}[] = [];
+			`,
+			errors: [{ messageId: "duplicate", type: "TSUnionType" }],
+		},
+		{
+			name: "compares string unions on variables and function parameters and returns",
+			code: `
+				let source: "native" | "runtime";
+				function use(source: "runtime" | "native"): "native" | "runtime" { return source; }
+			`,
+			errors: [{ messageId: "duplicate", type: "TSUnionType" }, { messageId: "duplicate", type: "TSUnionType" }],
+		},
+		{
+			name: "normalizes string union order, quotes, and repeated members",
+			filename: "/repo/sources.ts",
+			code: `type Source = 'native' | 'runtime'; type Other = "runtime" | "native" | "runtime";`,
+			errors: [{ message: 'This type is structurally identical to an existing declaration. First seen as "native" | "runtime" in /repo/sources.ts.', type: "TSUnionType" }],
+		},
+		{
+			name: "compares string unions inside different function scopes",
+			code: `
+				function first() { let source: "native" | "runtime"; }
+				function second() { let source: "runtime" | "native"; }
+			`,
+			errors: [{ messageId: "duplicate", type: "TSUnionType" }],
+		},
+		...[
+			`interface Timer { source: "runtime" | "native" }`,
+			`class Timer { source!: "runtime" | "native"; }`,
+			`type Callback = (source: "runtime" | "native") => void;`,
+			`const use = (source: "runtime" | "native") => source;`,
+			`type Sources = Array<"runtime" | "native">;`,
+			`type Sources = ["runtime" | "native", number];`,
+			`const source = "native" as "runtime" | "native";`,
+			`const source = "native" satisfies "runtime" | "native";`,
+			`type Sources = ("runtime" | "native")[];`,
+		].map((code) => ({
+			name: `compares string unions in ${code}`,
+			code: `type Source = "native" | "runtime"; ${code}`,
+			errors: [{ messageId: "duplicate" as const, type: "TSUnionType" }],
+		})),
+		...[
+			`import { z } from "zod";`,
+			`import { z as schema } from "zod";`,
+			`import * as schema from "zod";`,
+			`import schema from "zod";`,
+		].map((importCode) => ({
+			name: `matches Zod enums with string unions using ${importCode}`,
+			code: `${importCode} type Source = "native" | "runtime"; const source = ${importCode.includes("schema") ? "schema" : "z"}.enum(["runtime", "native", "runtime"]);`,
+			options: [{ schemas: { libraries: ["zod"] } }],
+			errors: [{ messageId: "duplicate" as const, type: "CallExpression" }],
+		})),
+		{
+			name: "matches a string union declared after a Zod enum",
+			code: `import { z } from "zod"; const source = z.enum(["native", "runtime"]); type Source = "runtime" | "native";`,
+			options: [{ schemas: { libraries: ["zod"] } }],
+			errors: [{ messageId: "duplicate", type: "TSUnionType" }],
+		},
+		{
+			name: "matches a Zod enum nested in an object and chained with optional",
+			code: `import { z } from "zod"; type Source = "native" | "runtime"; const timer = z.object({ source: z.enum(["runtime", "native"]).optional() });`,
+			options: [{ schemas: { libraries: ["zod"] } }],
+			errors: [{ messageId: "duplicate", type: "CallExpression" }],
+		},
+		{
+			name: "compares Zod enums with each other when isolated from TypeScript",
+			code: `import { z } from "zod"; const first = z.enum(["native", "runtime"]); const second = z.enum(["runtime", "native"]);`,
+			options: [{ schemas: { libraries: ["zod"], matchTypes: false } }],
+			errors: [{ messageId: "duplicate", type: "CallExpression" }],
 		},
 		{
 			name: "normalizes declared generic parameter names",
